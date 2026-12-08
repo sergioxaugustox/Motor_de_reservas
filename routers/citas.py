@@ -2,8 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from schemas import CitaCreate
-
+from sqlalchemy import select
 from clasificador import clasificar
 from database import get_db
 from models import Cita, Triaje
@@ -59,4 +58,22 @@ def crear_cita(datos: CitaCreate, db: Session = Depends(get_db)):
         raise
     db.refresh(cita)
     db.refresh(triaje)
+    return CitaOut.desde_cita(cita, triaje)
+
+
+@router.patch("/{cita_id}/cancelar", response_model=CitaOut)
+def cancelar_cita(cita_id: int, db: Session = Depends(get_db)):
+    cita = db.get(Cita, cita_id)
+    if cita is None:
+        raise HTTPException(status_code=404, detail="La cita no existe")
+    if cita.estado in ("atendida", "no_asistio"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"No se puede cancelar una cita en estado '{cita.estado}'",
+        )
+    if cita.estado == "reservada":
+        cita.estado = "cancelada"
+        db.commit()
+        db.refresh(cita)
+    triaje = db.scalars(select(Triaje).where(Triaje.cita_id == cita.id)).one()
     return CitaOut.desde_cita(cita, triaje)
