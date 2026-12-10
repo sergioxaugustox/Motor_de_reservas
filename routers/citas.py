@@ -61,7 +61,14 @@ def crear_cita(datos: CitaCreate, db: Session = Depends(get_db)):
     return CitaOut.desde_cita(cita, triaje)
 
 
-@router.patch("/{cita_id}/cancelar", response_model=CitaOut)
+@router.patch(
+    "/{cita_id}/cancelar",
+    response_model=CitaOut,
+    responses={
+        404: {"description": "La cita no existe"},
+        409: {"description": "La cita ya fue atendida o no asistió; no se puede cancelar"},
+    },
+)
 def cancelar_cita(cita_id: int, db: Session = Depends(get_db)):
     cita = db.get(Cita, cita_id)
     if cita is None:
