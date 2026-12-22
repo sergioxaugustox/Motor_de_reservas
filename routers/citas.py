@@ -1,14 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import date, datetime, time, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+
 from clasificador import clasificar
 from database import get_db
-from models import Cita, Triaje
+from models import Cita, Recurso, Triaje
 from schemas import CitaCreate, CitaOut
 
+
 router = APIRouter(prefix="/citas", tags=["citas"])
+
+ZONA_CLINICA = timezone(timedelta(hours=-6))
 
 
 @router.post("", status_code=201, response_model=CitaOut)
@@ -84,3 +89,34 @@ def cancelar_cita(cita_id: int, db: Session = Depends(get_db)):
         db.refresh(cita)
     triaje = db.scalars(select(Triaje).where(Triaje.cita_id == cita.id)).one()
     return CitaOut.desde_cita(cita, triaje)
+
+@router.get(
+    "",
+    response_model=list[CitaOut],
+    responses={404:{"description": "El consultorio no existe"}},
+)
+def listar_agenda(
+    recurso_id: int = Query(gt=0),
+    fecha: date = Query(),
+    incluir_canceladas: bool = False,
+    db: Session = Depends(get_db),
+):
+
+    if db.get(Recurso, recurso_id) is None:
+        raise HTTPException(status_code=404, detail="El consultorio no existe")
+
+    inicio_dia = datetime.combine(fecha, time.min, tzinfo=ZONA_CLINICA)
+    fin_dia = inicio_dia + timedelta(days=1)
+
+    consulta = (
+        select(Cita, Triaje)
+        .join(Triaje, Triaje.cita_id == Cita.id)
+        .where(Cita.recurso_id == recurso_id)
+        .where(Cita.periodo.overlaps(Range(inicio_dia, fin_dia)))
+        .order_by(func.lower(Cita.periodo), Cita.id)
+    )
+    if not incluir_canceladas:
+        consulta = consulta.where(Cita.estado != "cancelada")
+
+    filas = db.execute(consulta).all()
+    return [CitaOut.desde_cita(cita, triaje) for cita, triaje in filas]
